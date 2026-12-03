@@ -20,7 +20,7 @@
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div class="tip" id="tip">拖动旋转 &middot; 滚轮缩放 &middot; 点击撒星 &middot; 空格暂停自转</div>
+<div class="tip" id="tip">点击跳过开场 &middot; 拖动旋转 &middot; 滚轮缩放 &middot; 空格暂停自转</div>
 <script>
 (function () {
   'use strict';
@@ -38,6 +38,108 @@
   // 调试/分享用：?t=6 可从第 6 秒的画面开始
   var tParam = parseFloat(new URLSearchParams(location.search).get('t'));
   if (isFinite(tParam) && tParam > 0) clock = tParam;
+  // ?freeze=1 定帧，便于逐帧检查入场
+  var FREEZE = new URLSearchParams(location.search).get('freeze') === '1';
+
+  /* ================= 入场动画时间轴 =================
+     一颗星从夜空坠入湖心 → 弹跳三下 → 冲天而起 → 炸开成树
+     —— 全部由时间推演，无状态，所以 ?t= 可以任意跳到某一帧 */
+  var I = {
+    appear: 0.30,      // 光点浮现
+    dropAt: 1.62,      // 开始坠落
+    fallDur: 1.15,     // 坠落时长
+    bounces: [
+      { h: 0.215, d: 0.86 },
+      { h: 0.092, d: 0.58 },
+      { h: 0.038, d: 0.36 },
+      { h: 0.013, d: 0.21 }
+    ],
+    riseDur: 1.02,     // 升空
+    formDur: 2.45      // 光丝绕树成形
+  };
+  (function () {
+    var acc = I.dropAt + I.fallDur;
+    I.impact = [acc];
+    for (var i = 0; i < I.bounces.length; i++) {
+      acc += I.bounces[i].d;
+      I.impact.push(acc);
+    }
+    I.riseStart = acc + 0.12;
+    I.apex = I.riseStart + I.riseDur;
+    I.treeStart = I.apex + 0.14;
+    I.treeEnd = I.treeStart + I.formDur;
+    I.textStart = I.treeEnd - 0.50;
+    I.end = I.treeEnd + 0.40;
+  })();
+
+  var ambStars = 0, ambAurora = 0, ambGround = 0, ambSnow = 0, ambTree = 0;
+
+  function smooth(a, b, x) {
+    var u = (x - a) / (b - a);
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    return u * u * (3 - 2 * u);
+  }
+  function hash(n) { var x = Math.sin(n) * 43758.5453; return x - Math.floor(x); }
+  function apexY() { return groundY - treeH * zoom * 1.010; }
+  function waterLine() { return groundY + treeH * 0.018; }
+
+  /* 星体的位置/大小/亮度：整段入场由这一个函数推演 */
+  function starAt(t, o) {
+    var S = o || {};
+    var wx = waterLine(), ay = apexY(), ax = cx;
+    var sx0 = cx - W * 0.185, sy0 = H * 0.185;
+    S.x = sx0; S.y = sy0; S.sc = 1; S.a = 1; S.trail = 0; S.glow = 1;
+
+    if (t < I.appear) { S.a = 0; S.sc = 0; return S; }
+
+    var hov = Math.sin((t - I.appear) * 2.0) * H * 0.006;
+
+    if (t < I.dropAt) {                       // 悬停呼吸 + 缓缓下沉（预示坠落）
+      S.x = sx0 - W * 0.012 * smooth(I.appear, I.dropAt, t);
+      S.y = sy0 + hov + H * 0.045 * smooth(I.appear + 0.4, I.dropAt, t);
+      S.sc = 0.26 + 0.26 * smooth(I.appear, I.appear + 1.1, t);
+      S.a = smooth(I.appear, I.appear + 0.85, t) * (0.62 + 0.38 * (0.5 + 0.5 * Math.sin((t - I.appear) * 3.4)));
+      return S;
+    }
+    if (t < I.impact[0]) {                    // 坠落（加速）
+      var u = (t - I.dropAt) / I.fallDur;
+      S.x = ax + (sx0 - ax) * (1 - Math.pow(u, 0.55));
+      S.y = sy0 + (wx - sy0) * u * u;
+      S.sc = 0.54 + 0.30 * u * u;
+      S.trail = u;
+      return S;
+    }
+    for (var i = 0; i < I.bounces.length; i++) {   // 水面弹跳
+      if (t < I.impact[i + 1]) {
+        var v = (t - I.impact[i]) / I.bounces[i].d;
+        var h = I.bounces[i].h * H;
+        S.x = ax + Math.sin(v * Math.PI) * (i % 2 ? -1 : 1) * W * 0.011;
+        S.y = wx - 4 * h * v * (1 - v);
+        S.sc = 0.84 - Math.abs(0.5 - v) * 0.30;
+        S.trail = Math.max(0, 1 - Math.abs(0.5 - v) * 2) * 0.9;
+        return S;
+      }
+    }
+    if (t < I.riseStart) {                    // 蓄力
+      S.x = ax; S.y = wx - treeH * 0.012; S.sc = 0.72; S.a = 1;
+      return S;
+    }
+    if (t < I.apex) {                         // 冲天
+      var w = (t - I.riseStart) / I.riseDur;
+      S.x = ax;
+      S.y = wx + (ay - wx) * Math.pow(w, 2.3);
+      S.sc = 0.74 + 0.62 * w;
+      S.trail = w;
+      S.glow = 1 + w * 0.7;
+      return S;
+    }
+    S.x = ax;
+    S.y = ay + Math.sin(t * 2.0) * treeH * 0.0025;
+    S.sc = 1 + 0.55 * Math.exp(-(t - I.apex) * 5.5);
+    S.a = 1;
+    return S;
+  }
 
   /* ================= 发光精灵 ================= */
   function makeSprite(rgb, core) {
@@ -67,19 +169,20 @@
   /* ================= 极光贴图 ================= */
   var auroraCv = null;
   function buildAurora() {
-    var w = 880, h = 460;
+    var K = 1.36;
+    var w = Math.round(880 * K), h = Math.round(460 * K);
     auroraCv = document.createElement('canvas');
     auroraCv.width = w; auroraCv.height = h;
     var g = auroraCv.getContext('2d');
     g.globalCompositeOperation = 'lighter';
-    g.filter = 'blur(20px)';
+    g.filter = 'blur(27px)';
     var cols = [
       'rgba(0,255,168,', 'rgba(108,92,255,', 'rgba(0,206,255,',
       'rgba(255,92,196,', 'rgba(64,255,150,', 'rgba(140,110,255,'
     ];
     for (var i = 0; i < 28; i++) {
       var x = (i / 28) * w + (Math.random() - 0.5) * 46;
-      var wd = 26 + Math.random() * 84;
+      var wd = (26 + Math.random() * 84) * K;
       var col = cols[i % cols.length];
       var grd = g.createLinearGradient(0, 0, 0, h);
       grd.addColorStop(0, col + '0)');
@@ -211,6 +314,16 @@
         tw: 0.68
       });
     }
+
+    /* --- 给每颗粒子排"出生时刻"：越靠顶越早，光丝从星尖向下绕开 --- */
+    for (var z = 0; z < tree.length; z++) {
+      var pz = tree[z];
+      var base = pz.orn
+        ? I.treeStart + I.formDur * 0.80
+        : I.treeStart + (1 - pz.u) * I.formDur * 0.74;
+      pz.born = base + Math.random() * (pz.orn ? 0.92 : 0.42);
+      pz.sw = 3.2 + Math.random() * 4.6;
+    }
   }
 
   /* ================= 星空 / 雪 / 雪地 / 爆星 ================= */
@@ -285,31 +398,32 @@
   }
 
   function drawStars(t) {
+    if (ambStars <= 0) return;
     ctx.globalCompositeOperation = 'lighter';
     for (var i = 0; i < stars.length; i++) {
       var s = stars[i];
       var tw = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph));
       var x = s.x * W, y = s.y * H;
-      ctx.globalAlpha = Math.min(0.95, tw * 0.9);
+      ctx.globalAlpha = Math.min(0.95, tw * 0.9) * ambStars;
       ctx.fillStyle = '#d5ecff';
       ctx.fillRect(x, y, s.r, s.r);
       if (s.r > 1.15) {
-        ctx.globalAlpha = tw * 0.10;
+        ctx.globalAlpha = tw * 0.10 * ambStars;
         ctx.drawImage(SP.white, x - 6, y - 6, 12, 12);
       }
     }
   }
 
   function drawAurora(t) {
-    if (!auroraCv) return;
+    if (!auroraCv || ambAurora <= 0) return;
     ctx.globalCompositeOperation = 'lighter';
     var ah = H * 0.88, aw = Math.max(W * 1.3, ah * 2.05);
-    ctx.globalAlpha = 0.80;
+    ctx.globalAlpha = 0.80 * ambAurora;
     ctx.drawImage(auroraCv,
       -aw * 0.10 + Math.sin(t * 0.050) * aw * 0.050,
       -ah * 0.05 + Math.cos(t * 0.038) * H * 0.014,
       aw, ah);
-    ctx.globalAlpha = 0.48;
+    ctx.globalAlpha = 0.48 * ambAurora;
     ctx.drawImage(auroraCv,
       -aw * 0.55 - Math.sin(t * 0.033) * aw * 0.055,
       -ah * 0.22, aw * 0.88, ah * 0.82);
@@ -327,13 +441,14 @@
 
   /* ---- 雪地 + 地平辉光 ---- */
   function drawGround(t) {
+    if (ambGround <= 0) return;
     ctx.globalCompositeOperation = 'lighter';
 
     // 地平线上的辉光
     var gy = groundY + treeH * 0.10;
     var g1 = ctx.createRadialGradient(cx, gy, 0, cx, gy, treeH * 1.05);
-    g1.addColorStop(0, 'rgba(72,176,226,0.20)');
-    g1.addColorStop(0.40, 'rgba(30,92,168,0.07)');
+    g1.addColorStop(0, 'rgba(72,176,226,' + (0.20 * ambGround) + ')');
+    g1.addColorStop(0.40, 'rgba(30,92,168,' + (0.07 * ambGround) + ')');
     g1.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g1;
     ctx.beginPath();
@@ -343,8 +458,8 @@
     // 树下的雪堆，避免"悬空"
     var mrx = R0 * treeH * 1.55;
     var mg = ctx.createRadialGradient(cx, groundY + treeH * 0.03, 0, cx, groundY + treeH * 0.03, mrx);
-    mg.addColorStop(0, 'rgba(126,214,255,0.13)');
-    mg.addColorStop(0.45, 'rgba(64,146,220,0.05)');
+    mg.addColorStop(0, 'rgba(126,214,255,' + (0.13 * ambGround) + ')');
+    mg.addColorStop(0.45, 'rgba(64,146,220,' + (0.05 * ambGround) + ')');
     mg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = mg;
     ctx.beginPath();
@@ -358,7 +473,7 @@
       var py = groundY + 4 + f.y * depth;
       var px = cx + f.x * treeH * (0.28 + f.y * 1.55);
       var tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * f.sp + f.ph));
-      ctx.globalAlpha = tw * (0.10 + f.y * 0.42);
+      ctx.globalAlpha = tw * (0.10 + f.y * 0.42) * ambGround;
       ctx.fillStyle = '#cdeaff';
       ctx.fillRect(px, py, f.r, f.r * 0.8);
     }
@@ -367,7 +482,7 @@
     for (var k = 0; k < 4; k++) {
       var p = ((t * 0.15 + k * 0.25) % 1);
       var rr = treeH * (0.20 + p * 0.80);
-      ctx.globalAlpha = (1 - p) * 0.07;
+      ctx.globalAlpha = (1 - p) * 0.07 * ambGround;
       ctx.strokeStyle = 'rgba(150,222,255,1)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -379,11 +494,12 @@
 
   /* ---- 树后柔光阴影（无硬边），给灯珠留出对比 ---- */
   function drawBody(t) {
-    var apexY = groundY - treeH * zoom;
-    var cyT = apexY + (groundY - apexY) * 0.46;
+    if (ambTree <= 0) return;
+    var apexY0 = groundY - treeH * zoom;
+    var cyT = apexY0 + (groundY - apexY0) * 0.46;
     var g = ctx.createRadialGradient(cx, cyT, 0, cx, cyT, treeH * 0.64);
-    g.addColorStop(0, 'rgba(3,10,20,0.78)');
-    g.addColorStop(0.50, 'rgba(4,12,24,0.44)');
+    g.addColorStop(0, 'rgba(3,10,20,' + (0.78 * ambTree) + ')');
+    g.addColorStop(0.50, 'rgba(4,12,24,' + (0.44 * ambTree) + ')');
     g.addColorStop(1, 'rgba(4,12,24,0)');
 
     ctx.globalCompositeOperation = 'source-over';
@@ -398,13 +514,14 @@
 
   /* ---- 层间柔光 ---- */
   function drawTiers(t) {
+    if (ambTree <= 0) return;
     ctx.globalCompositeOperation = 'lighter';
     var tilt = Math.sin(spin) * 0.10;
     for (var i = 1; i <= 5; i++) {
       var u = i / 6.2;
       var yy = groundY - u * treeH * zoom;
       var rr = radAt(u) * treeH * zoom;
-      ctx.globalAlpha = 0.05;
+      ctx.globalAlpha = 0.05 * ambTree;
       ctx.strokeStyle = 'rgba(140,225,255,1)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -416,9 +533,10 @@
 
   /* ---- 树心辉光 ---- */
   function drawCore() {
+    if (ambTree <= 0) return;
     var g = ctx.createRadialGradient(cx, groundY - treeH * 0.42, 0, cx, groundY - treeH * 0.42, treeH * 0.60);
-    g.addColorStop(0, 'rgba(58,186,232,0.16)');
-    g.addColorStop(0.45, 'rgba(38,116,196,0.07)');
+    g.addColorStop(0, 'rgba(58,186,232,' + (0.16 * ambTree) + ')');
+    g.addColorStop(0.45, 'rgba(38,116,196,' + (0.07 * ambTree) + ')');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.globalCompositeOperation = 'lighter';
     ctx.fillStyle = g;
@@ -427,16 +545,20 @@
 
   /* ================= 树的主体粒子 ================= */
   function drawTree(t) {
+    if (t < I.treeStart) return;
     ctx.globalCompositeOperation = 'lighter';
     var fov = 2.9;
     var breathe = 1 + Math.sin(t * 0.85) * 0.008;
     var Th = treeH * zoom * breathe;
     var p1 = (t * 0.155) % 1.30;
     var p2 = (t * 0.098 + 0.62) % 1.30;
-    var i, p, ang, z, s, sx, sy, dz, tw, al, d, spr;
+    var ay0 = apexY();
+    var i, p, ang, z, s, sx, sy, dz, tw, al, d, spr, bt, q, ease, k;
 
     for (i = 0; i < tree.length; i++) {
       p = tree[i];
+      bt = t - p.born;
+      if (bt <= 0) continue;                    // 还没"出生"，不画
       ang = p.a + spin;
       z = Math.sin(ang) * p.r;
       s = fov / (fov + z);
@@ -459,6 +581,19 @@
         }
       }
 
+      /* --- 成形：光丝从星尖向下游走，边走边结晶 --- */
+      q = bt < 0.46 ? bt / 0.46 : 1;
+      if (q < 1) {
+        ease = 1 - Math.pow(1 - q, 2.4);
+        k = 1 - ease;
+        sx = cx + (sx - cx) * ease - Math.sin(k * 4.6 + p.ph) * p.r * Th * k * 0.30;
+        sy = ay0 + (sy - ay0) * ease;
+        al *= 0.22 + 0.98 * ease;
+        d *= 0.30 + 0.78 * ease;
+        if (q < 0.72) spr = SP.white;            // 刚凝出来是白热的
+        if (p.orn) d *= 1 + 0.85 * Math.sin(q * Math.PI);
+      }
+
       al = al > 0.97 ? 0.97 : al;
       p._x = sx; p._y = sy; p._d = d; p._a = al; p._s = spr;
 
@@ -476,7 +611,7 @@
     var step = lowQ ? 6 : 3;
     for (i = 0; i < tree.length; i += step) {
       p = tree[i];
-      if (p._y > groundY) continue;
+      if (t < p.born || p._y > groundY) continue;
       var ry2 = groundY + (groundY - p._y) * 0.26;
       if (ry2 > H + 20) continue;
       var wob = Math.sin(t * 1.6 + p._x * 0.02 + p.y * 8) * (1.0 + p.y * 2.4);
@@ -487,37 +622,43 @@
     ctx.globalAlpha = 1;
   }
 
-  /* ---- 顶部星芒 ---- */
-  function drawTopStar(t) {
-    var x = cx, y = groundY - treeH * zoom * 1.010;
+  /* ---- 顶部星芒（入场时由 starAt 驱动，之后固定在树尖） ---- */
+  function drawTopStar(t, sx, sy, scale, alpha) {
+    var x = (sx === undefined) ? cx : sx;
+    var y = (sy === undefined) ? apexY() : sy;
+    var sc0 = (scale === undefined) ? 1 : scale;
+    var ga = (alpha === undefined) ? 1 : alpha;
+    if (ga <= 0.001) return;
     var pulse = 0.9 + 0.1 * Math.sin(t * 2.0);
     ctx.globalCompositeOperation = 'lighter';
 
-    ctx.globalAlpha = 0.45;
-    var gsz = treeH * 0.38 * pulse;
+    // 越接近水面越小，落地瞬间会收一下
+    ctx.globalAlpha = 0.45 * ga;
+    var gsz = treeH * 0.38 * pulse * sc0;
     ctx.drawImage(SP.ice, x - gsz * 0.5, y - gsz * 0.5, gsz, gsz);
 
-    ctx.globalAlpha = 0.16;
+    ctx.globalAlpha = 0.16 * ga;
     ctx.strokeStyle = 'rgba(180,235,255,1)';
     ctx.lineWidth = 1;
-    var hr = treeH * 0.085 * pulse;
+    var hr = treeH * 0.085 * pulse * sc0;
     ctx.beginPath();
     ctx.ellipse(x, y, hr, hr * 0.34, t * 0.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.globalAlpha = 1;
-    var csz = treeH * 0.072;
+    ctx.globalAlpha = ga;
+    var csz = treeH * 0.072 * sc0;
     ctx.drawImage(SP.white, x - csz * 0.5, y - csz * 0.5, csz, csz);
 
     ctx.save();
+    ctx.globalAlpha = ga;
     ctx.translate(x, y);
     ctx.rotate(t * 0.10);
     for (var i = 0; i < 6; i++) {
       ctx.save();
       ctx.rotate(i * Math.PI / 3);
       var long = (i % 2 === 0);
-      var len = (long ? treeH * 0.155 : treeH * 0.085) * pulse;
-      var wid = treeH * (long ? 0.010 : 0.006);
+      var len = (long ? treeH * 0.155 : treeH * 0.085) * pulse * sc0;
+      var wid = treeH * (long ? 0.010 : 0.006) * (0.7 + 0.3 * sc0);
       var gg = ctx.createLinearGradient(0, 0, 0, -len);
       gg.addColorStop(0, 'rgba(255,255,255,0.9)');
       gg.addColorStop(0.3, 'rgba(185,236,255,0.32)');
@@ -532,8 +673,260 @@
     ctx.globalAlpha = 1;
   }
 
+  /* ================= 入场特效：水面 / 水花 / 光柱 / 星轨 ================= */
+  /* 把天空镜像到水面：有倒影，画面才像"水"而不是一团雾 */
+  function drawWaterPlane(t) {
+    if (ambGround <= 0) return;
+    var wy = waterLine();
+    var hh = Math.min(H - wy, H * 0.20);
+    if (hh <= 4 || wy <= 8) return;
+    var k = ambGround * (1 - ambTree * 0.72);
+    if (k <= 0.01 || wy < hh + 8) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, wy, W, hh);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.34 * k;
+    // y → 2*wy - y 的镜像
+    ctx.translate(0, 2 * wy);
+    ctx.scale(1, -1);
+    ctx.drawImage(cv,
+      0, Math.max(0, (wy - hh) * DPR), Math.round(W * DPR), Math.round(hh * DPR),
+      0, wy - hh, W, hh);
+    ctx.restore();
+
+    // 水天交界的一道亮线，把"水平面"钉住
+    ctx.globalCompositeOperation = 'lighter';
+    var lg = ctx.createLinearGradient(0, wy - 2, 0, wy + 6);
+    lg.addColorStop(0, 'rgba(150,220,255,0)');
+    lg.addColorStop(0.45, 'rgba(190,235,255,' + (0.22 * ambGround) + ')');
+    lg.addColorStop(1, 'rgba(120,190,240,0)');
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, wy - 2, W, 8);
+    ctx.globalAlpha = 1;
+  }
+
+  /* 压扁的径向辉光：没有路径边界，所以不会出现"圆顶"硬边 */
+  function squashGlow(x, y, r, sy, a0, rgbIn, rgbOut) {
+    if (a0 <= 0.002) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, sy);
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, 'rgba(' + rgbIn + ',' + a0 + ')');
+    g.addColorStop(0.42, 'rgba(' + rgbIn + ',' + (a0 * 0.36) + ')');
+    g.addColorStop(1, 'rgba(' + rgbOut + ',0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(-r, -r, r * 2, r * 2);
+    ctx.restore();
+  }
+
+  function drawWaterFx(t) {
+    var wx = waterLine();
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (var i = 0; i < I.impact.length; i++) {
+      var age = t - I.impact[i];
+      if (age < 0 || age > 2.8) continue;
+      var str = [1, 0.76, 0.56, 0.42, 0.34][i] || 0.34;
+
+      // 水面被点亮
+      if (age < 1.2) {
+        var qk = 1 - age / 1.2;
+        squashGlow(cx, wx, treeH * 0.62, 0.17, 0.30 * qk * str, '180,240,255', '80,160,230');
+      }
+
+      // 撞击白闪
+      if (age < 0.22) {
+        var fq = 1 - age / 0.22;
+        squashGlow(cx, wx, treeH * 0.34, 0.55, 0.34 * fq * fq * str, '235,250,255', '170,225,255');
+      }
+
+      // 同心涟漪，三道错时扩散
+      for (var k = 0; k < 3; k++) {
+        var a = age - k * 0.16;
+        if (a <= 0) continue;
+        var p = Math.min(1, a / 1.7);
+        var rr = Math.min(treeH * 0.96, W * 0.44) * (1 - Math.exp(-a * 3.3)) + treeH * 0.02;
+        var al = Math.pow(1 - p, 1.6) * 0.62 * str;
+        var rg = ctx.createLinearGradient(0, wx - rr * 0.2, 0, wx + rr * 0.2);
+        rg.addColorStop(0, 'rgba(140,205,250,' + (al * 0.22) + ')');
+        rg.addColorStop(0.62, 'rgba(190,236,255,' + (al * 0.62) + ')');
+        rg.addColorStop(1, 'rgba(235,252,255,' + al + ')');
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = rg;
+        ctx.lineWidth = 1.8 - k * 0.4;
+        ctx.beginPath();
+        ctx.ellipse(cx, wx, rr, rr * 0.16, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 触水瞬间的水柱
+      if (age < 0.30) {
+        var cu = 1 - age / 0.30;
+        var ch = treeH * 0.24 * (1 - cu * 0.55);
+        var cg = ctx.createLinearGradient(0, wx - ch, 0, wx);
+        cg.addColorStop(0, 'rgba(255,255,255,0)');
+        cg.addColorStop(0.5, 'rgba(210,246,255,' + (0.45 * cu * str) + ')');
+        cg.addColorStop(1, 'rgba(255,255,255,' + (0.7 * cu * str) + ')');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.moveTo(cx - treeH * 0.016, wx);
+        ctx.lineTo(cx + treeH * 0.016, wx);
+        ctx.lineTo(cx + treeH * 0.005, wx - ch);
+        ctx.lineTo(cx - treeH * 0.005, wx - ch);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 水花
+      if (age < 0.9) {
+        for (var n = 0; n < 26; n++) {
+          var r1 = hash(n * 12.99 + i * 78.23);
+          var r2 = hash(n * 4.14 + i * 21.70);
+          var r3 = hash(n * 9.31 + i * 3.70);
+          var vx = (r1 - 0.5) * W * 0.30;
+          var vy = -H * (0.16 + r3 * 0.40) * (i === 0 ? 1 : 0.55);
+          var px = cx + vx * age;
+          var py = wx + vy * age + 0.5 * H * 1.5 * age * age;
+          if (py > wx + 5) continue;
+          var dd = (1.9 + r2 * 3.2) * sc;
+          ctx.globalAlpha = (1 - age / 0.9) * 0.95;
+          ctx.drawImage(SP.ice, px - dd, py - dd, dd * 2, dd * 2);
+        }
+      }
+    }
+
+    // 水面上的星影（倒影先于本体出现，所以水"先知道"）
+    var st = starAt(t, {});
+    if (st.a > 0.02 && st.y < wx + 2) {
+      var dy = wx + (wx - st.y) * 0.34;
+      var dsz = treeH * 0.30 * st.sc;
+      ctx.globalAlpha = 0.16 * st.a * (1 - smooth(I.riseStart, I.apex, t) * 0.6);
+      ctx.drawImage(SP.white, st.x - dsz * 0.5, dy - dsz * 0.4, dsz, dsz * 0.8);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawStarTrail(t, st) {
+    if (st.trail <= 0.03) return;
+    ctx.globalCompositeOperation = 'lighter';
+    var prev = null, n = 14;
+    for (var i = 0; i <= n; i++) {
+      var tt = t - i * 0.026;
+      if (tt < I.dropAt) break;
+      var sp = starAt(tt, {});
+      if (prev) {
+        var f = 1 - i / n;
+        ctx.globalAlpha = f * f * 0.85 * st.trail;
+        ctx.strokeStyle = 'rgba(214,246,255,1)';
+        ctx.lineWidth = f * 5.4 * sc + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(prev.x, prev.y);
+        ctx.stroke();
+      }
+      prev = sp;
+    }
+    // 尾巴上撒几颗火星
+    for (var k = 1; k <= 6; k++) {
+      var tk = t - k * 0.045;
+      if (tk < I.dropAt) break;
+      var sk = starAt(tk, {});
+      var dk = (3.2 - k * 0.42) * sc;
+      ctx.globalAlpha = (1 - k / 7) * 0.55 * st.trail;
+      ctx.drawImage(SP.ice, sk.x - dk, sk.y - dk, dk * 2, dk * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawPillar(t, st) {
+    if (t < I.riseStart - 0.05 || t > I.apex + 1.0) return;
+    var wx = waterLine();
+    var fade = t > I.apex ? Math.max(0, 1 - (t - I.apex) / 0.45) : 1;
+    var w0 = treeH * (0.05 + 0.10 * smooth(I.riseStart, I.apex, t));
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 竖直光柱：星冲天时把水汽整条拉起来
+    var g = ctx.createLinearGradient(0, st.y, 0, wx);
+    g.addColorStop(0, 'rgba(235,252,255,' + (0.50 * fade) + ')');
+    g.addColorStop(0.40, 'rgba(150,228,255,' + (0.16 * fade) + ')');
+    g.addColorStop(1, 'rgba(110,190,255,0)');
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(st.x - w0 * 0.30, st.y);
+    ctx.lineTo(st.x + w0 * 0.30, st.y);
+    ctx.lineTo(st.x + w0, wx);
+    ctx.lineTo(st.x - w0, wx);
+    ctx.closePath();
+    ctx.fill();
+
+    // 被卷起的螺旋光点
+    for (var i = 0; i < 30; i++) {
+      var prog = ((t - I.riseStart) * 0.85 + i / 30) % 1;
+      var yy = wx + (st.y - wx) * prog;
+      var rr = treeH * 0.06 * (1 - prog * 0.6) * (0.4 + prog);
+      var ang = i * 0.9 + t * 3.2 + prog * 6.0;
+      var px = st.x + Math.cos(ang) * rr;
+      var py = yy + Math.sin(ang) * rr * 0.35;
+      var dd = (1.6 + (i % 3)) * sc;
+      ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.55;
+      ctx.drawImage(i % 2 ? SP.ice : SP.white, px - dd, py - dd, dd * 2, dd * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawApexBurst(t) {
+    var age = t - I.apex;
+    if (age < 0 || age > 1.1) return;
+    var ay = apexY();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 球形白闪，靠渐变淡出，没有硬边
+    var f = Math.max(0, 1 - age / 0.45);
+    squashGlow(cx, ay, treeH * (0.26 + 0.60 * age), 1, 0.50 * f * f, '255,255,255', '170,225,255');
+
+    // 八道短光刺：始终从星心出发，向外拉长并淡出
+    var rp = Math.min(1, age / 0.55);
+    for (var i = 0; i < 8; i++) {
+      var ang = i * Math.PI / 4 + 0.2;
+      var r0 = treeH * 0.03;
+      var r1 = treeH * (0.22 + 0.85 * rp);
+      ctx.globalAlpha = Math.pow(1 - rp, 1.5) * 0.8;
+      ctx.strokeStyle = 'rgba(232,250,255,1)';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = treeH * 0.016 * (1 - rp) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * r0, ay + Math.sin(ang) * r0);
+      ctx.lineTo(cx + Math.cos(ang) * r1, ay + Math.sin(ang) * r1);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+    ctx.globalAlpha = 1;
+  }
+
+  /* 一道柔光带沿着树身往下走 —— 观众能"看见"树正在被写出来 */
+  function drawFormWave(t) {
+    if (t < I.treeStart || t > I.treeEnd + 0.8) return;
+    var u = 1 - (t - I.treeStart) / (I.formDur * 0.74);
+    if (u < 0) u = 0;
+    if (u > 1) u = 1;
+    var yy = groundY - (0.015 + u * 0.965) * treeH * zoom;
+    var rr = Math.max(treeH * 0.10, radAt(u) * treeH * zoom * 1.10);
+    var fade = Math.min(1, u / 0.06) * Math.min(1, (1 - Math.max(0, (t - I.treeStart) / I.formDur - 0.92)) * 6);
+
+    ctx.globalCompositeOperation = 'lighter';
+    squashGlow(cx, yy, rr, 0.30, 0.20 * fade, '190,238,255', '120,190,240');
+  }
+
   /* ---- 雪 & 散景 ---- */
   function drawSnow(t, dt) {
+    if (ambSnow <= 0) return;
     ctx.globalCompositeOperation = 'lighter';
     for (var i = 0; i < snow.length; i++) {
       var s = snow[i];
@@ -542,7 +935,7 @@
       if (s.y > H + 10) { s.y = -10; s.x = Math.random() * W; }
       if (s.x < -12) s.x = W + 12; else if (s.x > W + 12) s.x = -12;
       var d = (1.0 + s.z * 2.1) * (1 + 0.18 * Math.sin(t * 2 + s.ph));
-      ctx.globalAlpha = 0.14 + s.z * 0.40;
+      ctx.globalAlpha = (0.14 + s.z * 0.40) * ambSnow;
       ctx.drawImage(SP.white, s.x - d, s.y - d, d * 2, d * 2);
     }
     ctx.globalAlpha = 1;
@@ -563,13 +956,14 @@
   }
 
   function drawFireflies(t) {
+    if (ambTree <= 0) return;
     ctx.globalCompositeOperation = 'lighter';
     for (var i = 0; i < 22; i++) {
       var life = ((t * 0.17 + i * 0.145) % 1);
       var x = cx + Math.sin(i * 2.4 + t * 0.45) * treeH * (0.16 + 0.34 * ((i % 5) / 5));
       var y = groundY - life * treeH * 0.92;
       var d = (1.8 + (i % 3)) * sc * (1 + life);
-      ctx.globalAlpha = Math.min(0.65, Math.sin(life * Math.PI) * 0.6);
+      ctx.globalAlpha = Math.min(0.65, Math.sin(life * Math.PI) * 0.6) * ambTree;
       ctx.drawImage(i % 2 ? SP.gold : SP.cyan, x - d, y - d, d * 2, d * 2);
     }
     ctx.globalAlpha = 1;
@@ -638,8 +1032,10 @@
 
   /* ================= 文字 ================= */
   function drawType(t) {
-    var fade = Math.min(1, Math.max(0, (t - 0.4) / 1.4));
+    var fade = smooth(I.textStart, I.textStart + 1.5, t);
     if (fade <= 0) return;
+    var cw = smooth(I.textStart + 0.30, I.textStart + 1.55, t);    // 副标"书写"进度
+    var dA = smooth(I.textStart + 1.25, I.textStart + 2.10, t);    // 日期行
     var size = Math.min(W * 0.062, H * 0.052, 56);
     var y = H * 0.085;
 
@@ -672,6 +1068,15 @@
     var nSize = Math.max(14, size * 0.70);
     var ny = y + size * 1.12;
     ctx.letterSpacing = (nSize * 0.09).toFixed(2) + 'px';
+
+    // 逐字"写"出来：用裁剪把字一个个放出来，笔尖处留一道亮边
+    var nW = ctx.measureText(nName).width;
+    var nl = cx - nW * 0.5, nr = nl + nW * cw;
+    if (cw > 0.001) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(nl - nSize * 1.2, ny - nSize * 2.2, (nr - nl) + nSize * 2.4, nSize * 4.4);
+      ctx.clip();
 
     // 背后冷光：把字从背景里浮起来，不给画面添新色系
     var halo = ctx.createRadialGradient(cx, ny - nSize * 0.36, 0, cx, ny - nSize * 0.36, nSize * 5.4);
@@ -717,10 +1122,23 @@
     ctx.shadowBlur = 18;
     ctx.fillText(nName, cx, ny);
 
+      // 笔尖亮边
+      if (cw < 0.995) {
+        var bw2 = nSize * 0.85;
+        var bg = ctx.createLinearGradient(nr - bw2, 0, nr, 0);
+        bg.addColorStop(0, 'rgba(255,255,255,0)');
+        bg.addColorStop(1, 'rgba(235,252,255,' + (0.75 * (1 - cw)) + ')');
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = bg;
+        ctx.fillRect(nr - bw2, ny - nSize * 1.15, bw2, nSize * 1.45);
+      }
+      ctx.restore();
+    }
+
     ctx.letterSpacing = '0px';
     ctx.shadowBlur = 10;
     ctx.font = '400 ' + Math.max(9, size * 0.18) + 'px ui-monospace,Menlo,Consolas,monospace';
-    ctx.fillStyle = 'rgba(178,214,246,' + (0.46 * fade) + ')';
+    ctx.fillStyle = 'rgba(178,214,246,' + (0.46 * dA) + ')';
     ctx.fillText('—  2 0 2 6    ·    圣 诞 快 乐  —', cx, y + size * 2.14);
     ctx.restore();
   }
@@ -769,7 +1187,9 @@
   cv.addEventListener('pointerup', function (e) {
     dragging = false;
     cv.classList.remove('drag');
-    if (moved < 5) spawnBurst(e.clientX, e.clientY);
+    if (moved >= 5) return;
+    if (clock < I.end) { clock = I.end + 1.4; return; }   // 开场中点击 = 跳过
+    spawnBurst(e.clientX, e.clientY);
   });
   cv.addEventListener('wheel', function (e) {
     e.preventDefault();
@@ -777,7 +1197,11 @@
   }, { passive: false });
 
   window.addEventListener('keydown', function (e) {
-    if (e.code === 'Space') { e.preventDefault(); autoSpin = !autoSpin; }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (clock < I.end) { clock = I.end + 1.4; return; }   // 空格也可跳过开场
+      autoSpin = !autoSpin;
+    }
   });
 
   /* ================= 主循环 ================= */
@@ -786,25 +1210,40 @@
   function frame(now) {
     var dt = Math.min((now - last) / 1000, 0.05);
     last = now;
-    clock += dt;
+    clock += FREEZE ? 0 : dt;
     var t = clock;
 
     spin += (autoSpin ? 0.24 : 0) * dt + spinV;
     spinV *= 0.90;
     zoom += (zoomTarget - zoom) * Math.min(1, dt * 8);
 
+    // 环境分层浮现：黑场 → 星空 → 极光 → 地面 → 雪
+    ambStars  = smooth(0.05, 1.50, t);
+    ambAurora = smooth(1.00, 3.60, t);
+    ambGround = smooth(2.30, 4.10, t);
+    ambTree   = smooth(I.treeStart - 0.10, I.treeStart + 0.85, t);
+    ambSnow   = smooth(I.treeEnd - 1.30, I.treeEnd + 0.70, t);
+
+    var st = starAt(t);
+
     drawSky();
     drawStars(t);
     drawAurora(t);
+    drawWaterPlane(t);
     drawShoot(dt);
     drawGround(t);
+    drawWaterFx(t);
     drawCore();
     drawBody(t);
     drawTiers(t);
     drawFireflies(t);
 
     drawTree(t);
-    drawTopStar(t);
+    drawFormWave(t);
+    drawPillar(t, st);
+    drawApexBurst(t);
+    drawStarTrail(t, st);
+    drawTopStar(t, st.x, st.y, st.sc, st.a);
 
     drawSnow(t, dt);
     drawBloom();
@@ -829,7 +1268,10 @@
   buildField();
   resize();
   window.addEventListener('resize', resize);
-  setTimeout(function () { tipEl.classList.add('hide'); }, 9000);
+  setTimeout(function () { tipEl.classList.add('hide'); }, (I.end + 9) * 1000);
+  setTimeout(function () {
+    tipEl.innerHTML = '拖动旋转 &middot; 滚轮缩放 &middot; 点击撒星 &middot; 空格暂停自转';
+  }, I.end * 1000);
   requestAnimationFrame(function (n) { last = n; frame(n); });
 })();
 </script>
