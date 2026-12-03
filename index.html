@@ -259,8 +259,8 @@
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     cx = W * 0.5;
-    treeH = Math.min(H * 0.60, W * 0.70);
-    groundY = H * 0.825;
+    treeH = Math.min(H * 0.565, W * 0.70);
+    groundY = H * 0.858;
     sc = treeH / 520;
     bw = Math.max(1, Math.ceil(W / 4));
     bh = Math.max(1, Math.ceil(H / 4));
@@ -516,7 +516,7 @@
       ctx.save();
       ctx.rotate(i * Math.PI / 3);
       var long = (i % 2 === 0);
-      var len = (long ? treeH * 0.215 : treeH * 0.09) * pulse;
+      var len = (long ? treeH * 0.155 : treeH * 0.085) * pulse;
       var wid = treeH * (long ? 0.010 : 0.006);
       var gg = ctx.createLinearGradient(0, 0, 0, -len);
       gg.addColorStop(0, 'rgba(255,255,255,0.9)');
@@ -667,10 +667,61 @@
     ctx.shadowBlur = 26;
     ctx.fillText('Merry Christmas', cx, y);
 
+    /* ---- 陈佳怡的专属圣诞树：冰晶点题副标 ---- */
+    var nName = '陈佳怡的专属圣诞树';
+    var nSize = Math.max(14, size * 0.70);
+    var ny = y + size * 1.12;
+    ctx.letterSpacing = (nSize * 0.09).toFixed(2) + 'px';
+
+    // 背后冷光：把字从背景里浮起来，不给画面添新色系
+    var halo = ctx.createRadialGradient(cx, ny - nSize * 0.36, 0, cx, ny - nSize * 0.36, nSize * 5.4);
+    halo.addColorStop(0, 'rgba(150,222,255,' + (0.20 * fade) + ')');
+    halo.addColorStop(0.45, 'rgba(90,180,240,' + (0.07 * fade) + ')');
+    halo.addColorStop(1, 'rgba(60,150,220,0)');
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.ellipse(cx, ny - nSize * 0.36, nSize * 5.4, nSize * 1.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 黑体：笔画等宽，发光下发散最小，这个字号下比楷体清楚得多
+    ctx.font = '700 ' + nSize + 'px "PingFang SC","Microsoft YaHei","Hiragino Sans GB","Heiti SC",sans-serif';
+
+    // 冰晶纵向渐变：顶部纯白受光，底部沉入冰蓝
+    var ng = ctx.createLinearGradient(0, ny - nSize * 1.04, 0, ny + nSize * 0.20);
+    ng.addColorStop(0, 'rgba(255,255,255,' + fade + ')');
+    ng.addColorStop(0.38, 'rgba(236,249,255,' + fade + ')');
+    ng.addColorStop(0.72, 'rgba(172,216,250,' + (0.97 * fade) + ')');
+    ng.addColorStop(1, 'rgba(124,182,238,' + (0.90 * fade) + ')');
+    ctx.fillStyle = ng;
+    ctx.shadowColor = 'rgba(120,205,255,' + (0.90 * fade) + ')';
+    ctx.shadowBlur = 17;
+    ctx.fillText(nName, cx, ny);
+
+    // 0.7px 冷白细边：压住发光造成的毛边，让轮廓变锐利
+    var svBlur = ctx.shadowBlur;
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = Math.max(0.6, nSize * 0.03);
+    ctx.strokeStyle = 'rgba(214,242,255,' + (0.60 * fade) + ')';
+    ctx.strokeText(nName, cx, ny);
+    ctx.shadowBlur = svBlur;
+
+    // 一缕流光扫过，像冰面反射过去的亮
+    var nsweep = ((t * 0.24) % 2.3) - 0.55;
+    var nsx = cx - nSize * 4.9 + nsweep * nSize * 9.8;
+    var nsg = ctx.createLinearGradient(nsx, 0, nsx + nSize * 2.2, 0);
+    nsg.addColorStop(0, 'rgba(255,255,255,0)');
+    nsg.addColorStop(0.5, 'rgba(255,255,255,' + (0.6 * fade) + ')');
+    nsg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = nsg;
+    ctx.shadowBlur = 18;
+    ctx.fillText(nName, cx, ny);
+
+    ctx.letterSpacing = '0px';
     ctx.shadowBlur = 10;
     ctx.font = '400 ' + Math.max(9, size * 0.18) + 'px ui-monospace,Menlo,Consolas,monospace';
     ctx.fillStyle = 'rgba(178,214,246,' + (0.46 * fade) + ')';
-    ctx.fillText('—  2 0 2 6    ·    圣 诞 快 乐  —', cx, y + size * 0.80);
+    ctx.fillText('—  2 0 2 6    ·    圣 诞 快 乐  —', cx, y + size * 2.14);
     ctx.restore();
   }
 
